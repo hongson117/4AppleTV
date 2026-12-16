@@ -184,6 +184,9 @@ jobs:
           BUNDLE_BUILD=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$APP/Info.plist")
           echo "Built Info.plist version=$BUNDLE_VER build=$BUNDLE_BUILD sha=${SOURCE_SHA:0:7}"
           test -f "$APP/BundledAppLibrary.json"
+          for n in 01 02 03 04 05; do
+            test -f "$APP/ls_ad_${n}.jpg"
+          done
           mkdir -p out/Payload
           cp -R "$APP" out/Payload/
 
@@ -259,12 +262,14 @@ jobs:
           fi
 
           cp 4AppleTV-S.ipa out/4AppleTV-S-macOS/4AppleTV-S.ipa
-          cp macos/Cai-4AppleTV-S.command macos/README-VI.txt out/4AppleTV-S-macOS/
+          cp macos/Cai-4AppleTV-S.command macos/README-VI.txt profiles/Loopback.conf out/4AppleTV-S-macOS/
           chmod 755 out/4AppleTV-S-macOS/Cai-4AppleTV-S.command out/4AppleTV-S-macOS/4appletv-mac
           bash -n out/4AppleTV-S-macOS/Cai-4AppleTV-S.command
           python3 scripts/generate_notices.py --manifest-path macos/Cargo.toml --platform aarch64-apple-darwin --output out/4AppleTV-S-macOS/ThirdPartyNotices.txt
-          (cd out/4AppleTV-S-macOS && shasum -a 256 4appletv-mac 4AppleTV-S.ipa Cai-4AppleTV-S.command README-VI.txt ThirdPartyNotices.txt > SHA256SUMS.txt && shasum -a 256 -c SHA256SUMS.txt)
+          (cd out/4AppleTV-S-macOS && shasum -a 256 4appletv-mac 4AppleTV-S.ipa Cai-4AppleTV-S.command README-VI.txt Loopback.conf ThirdPartyNotices.txt > SHA256SUMS.txt && shasum -a 256 -c SHA256SUMS.txt)
           ditto -c -k --keepParent out/4AppleTV-S-macOS 4appletv-s-macos-universal.zip
+          cp profiles/Loopback.conf Loopback.conf
+          tr -d '\r' < bootstrap/install-ashell.sh > install-ashell.sh
       - uses: actions/upload-artifact@v4
         with:
           name: 4AppleTV-S-ios-macos-${{ github.run_number }}
@@ -277,10 +282,70 @@ jobs:
             version.json
             source.json
             4appletv-s-macos-universal.zip
+            Loopback.conf
+            install-ashell.sh
             SHA256SUMS.txt
 
+  linux-installer:
+    needs: [ios]
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: hongson117/TVSideload
+          ref: ${{ inputs.source_ref || '4AppleTV-S' }}
+          ssh-key: ${{ secrets.TVSIDELOAD_SOURCE_READ_KEY }}
+          persist-credentials: false
+          show-progress: false
+          submodules: false
+      - name: Record private source commit
+        run: echo "SOURCE_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: linux
+          key: linux-x64-4appletv-s
+      - uses: actions/download-artifact@v4
+        with:
+          name: 4AppleTV-S-ios-macos-${{ github.run_number }}
+      - name: Test & build Linux x86_64 USB installer (sanitized output)
+        run: |
+          set -euo pipefail
+          export FOURAPPLETV_GIT_SHA=${SOURCE_SHA:0:7}
+          export CARGO_TERM_COLOR=never
+          export RUSTFLAGS="--remap-path-prefix=${GITHUB_WORKSPACE}=/src --remap-path-prefix=${HOME}/.cargo=/deps/cargo"
+          if ! cargo test --manifest-path linux/Cargo.toml >/tmp/linux-test.log 2>&1; then
+            grep -E '^error(\[[A-Z0-9]+\])?:|^test .* FAILED|^thread .* panicked' /tmp/linux-test.log | head -n 25 || true
+            exit 1
+          fi
+          if ! cargo build --release --manifest-path linux/Cargo.toml >/tmp/linux-build.log 2>&1; then
+            grep -E '^error(\[[A-Z0-9]+\])?:' /tmp/linux-build.log | head -n 25 || true
+            exit 1
+          fi
+          linux/target/release/4appletv-linux --self-test
+          linux/target/release/4appletv-linux --help >/dev/null
+          linux/target/release/4appletv-linux --version
+          mkdir -p out/4AppleTV-S-Linux
+          cp linux/target/release/4appletv-linux out/4AppleTV-S-Linux/4appletv-linux
+          cp 4AppleTV-S.ipa out/4AppleTV-S-Linux/4AppleTV-S.ipa
+          tr -d '\r' < linux/cai-4appletv-s.sh > out/4AppleTV-S-Linux/cai-4appletv-s.sh
+          cp linux/README-VI.txt profiles/Loopback.conf out/4AppleTV-S-Linux/
+          chmod 755 out/4AppleTV-S-Linux/4appletv-linux out/4AppleTV-S-Linux/cai-4appletv-s.sh
+          bash -n out/4AppleTV-S-Linux/cai-4appletv-s.sh
+          python3 scripts/generate_notices.py --manifest-path linux/Cargo.toml --platform x86_64-unknown-linux-gnu --output out/4AppleTV-S-Linux/ThirdPartyNotices.txt
+          (cd out/4AppleTV-S-Linux && sha256sum 4appletv-linux 4AppleTV-S.ipa cai-4appletv-s.sh README-VI.txt Loopback.conf ThirdPartyNotices.txt > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
+          tar -czf 4appletv-s-linux-x86_64.tar.gz -C out 4AppleTV-S-Linux
+      - uses: actions/upload-artifact@v4
+        with:
+          name: 4AppleTV-S-linux-${{ github.run_number }}
+          retention-days: 2
+          if-no-files-found: error
+          path: |
+            4appletv-s-linux-x86_64.tar.gz
+
   windows-installer:
-    needs: [ios, bootstrap]
+    needs: [ios, bootstrap, linux-installer]
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -310,6 +375,9 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: 4AppleTV-S-bootstrap-${{ github.run_number }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: 4AppleTV-S-linux-${{ github.run_number }}
       - name: Test Windows USB installer (sanitized output)
         shell: pwsh
         run: |
@@ -345,6 +413,7 @@ jobs:
           Copy-Item windows/target/release/4appletv-cli.exe, windows/Cai-4AppleTV-S.bat, windows/Kiem-tra-goi.ps1 -Destination $package
           Copy-Item 4AppleTV-S.ipa -Destination (Join-Path $package '4AppleTV-S.ipa')
           Copy-Item windows/README.md -Destination (Join-Path $package 'HUONG-DAN.md')
+          Copy-Item profiles/Loopback.conf -Destination (Join-Path $package 'Loopback.conf')
           python scripts/generate_notices.py --manifest-path windows/Cargo.toml --platform x86_64-pc-windows-msvc --output (Join-Path $package 'ThirdPartyNotices.txt')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $rows = Get-ChildItem -LiteralPath $package -File | Sort-Object Name | ForEach-Object { '{0}  {1}' -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name }
@@ -362,7 +431,7 @@ jobs:
           $rendered = $tpl.Replace('__TVS_RELEASE_TAG__', $relTag).Replace('__TVS_BOOT_SHA256__', $bootSha).Replace('__TVS_BOOT_SIZE__', [string]$bootSize)
           [IO.File]::WriteAllBytes('install.sh', [Text.UTF8Encoding]::new($false).GetBytes($rendered))
 
-          $bundleFiles = @('4AppleTV-S.ipa', '4appletv-s-windows.zip', '4appletv-s-macos-universal.zip', 'tvs-boot-aarch64', 'install.sh', 'version.json', 'source.json')
+          $bundleFiles = @('4AppleTV-S.ipa', '4appletv-s-windows.zip', '4appletv-s-macos-universal.zip', '4appletv-s-linux-x86_64.tar.gz', 'Loopback.conf', 'install-ashell.sh', 'tvs-boot-aarch64', 'install.sh', 'version.json', 'source.json')
           $topRows = $bundleFiles | ForEach-Object { '{0}  {1}' -f (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash.ToLower(), $_ }
           [IO.File]::WriteAllLines('SHA256SUMS.txt', $topRows, [Text.UTF8Encoding]::new($false))
       - uses: actions/upload-artifact@v4
@@ -376,6 +445,9 @@ jobs:
             TVSideload.ipa
             4appletv-s-windows.zip
             4appletv-s-macos-universal.zip
+            4appletv-s-linux-x86_64.tar.gz
+            Loopback.conf
+            install-ashell.sh
             tvs-boot-aarch64
             install.sh
             version.json
