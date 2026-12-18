@@ -20,6 +20,9 @@
 
 ---
 
+> [!TIP]
+> **Đang tìm bản miễn phí (thay thế `4AppleTV Lite`)?** Hãy dùng **[`4AppleTV-S`](https://github.com/hongson117/4AppleTV-S)** — nay **miễn phí 100% (không cần mã kích hoạt)**, cài độc lập chỉ 1 slot Apple ID (USB Windows/macOS/Linux hoặc `a-Shell mini` trên iOS 27+) và tự gia hạn 7 ngày ngay trên iPhone qua WireGuard cục bộ (`0 cần VPS`). Xem thêm tại [App Hay](https://apphay.online/du-an/4appletv-s/).
+
 ## 🌟 1. Giới Thiệu & Miêu Tả Chi Tiết Sản Phẩm (Overview)
 
 **4AppleTV** là ứng dụng chuyên dụng dành cho người dùng **Apple TV HD / Apple TV 4K** trên nền tảng **iPhone và iPad (iOS/iPadOS 17.0+)**. Được thiết kế với kiến trúc lõi **Rust (`libtvs_core`)** kết hợp giao diện **SwiftUI Native Đa ngôn ngữ (`Theo hệ thống / Tiếng Việt / English`)**, **4AppleTV** hợp nhất trọn vẹn bốn nhu cầu cốt lõi của người dùng Apple TV vào một ứng dụng duy nhất:
